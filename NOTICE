@@ -1,0 +1,23 @@
+Spotifyre
+Copyright (c) 2026 Spotifyre contributors
+
+This product is dual-licensed under MIT OR Apache-2.0 (see LICENCE-MIT and
+LICENCE-APACHE).
+
+----------------------------------------------------------------------
+Attribution
+----------------------------------------------------------------------
+
+Spotifyre is built on librespot (https://github.com/librespot-org/librespot),
+an open-source implementation of the Spotify Connect protocol, by the
+librespot-org authors and contributors. librespot is licensed under the MIT
+License. The audio engine is theirs; the Apple Music-style UI, the ad handling,
+the cache, and the web-player identity deltas are Spotifyre's (see README §
+"What it does that librespot doesn't").
+
+The vendored protobuf definitions in proto/vendor/ are taken verbatim from
+librespot at the pinned revision recorded in proto/PINS.toml, with SHA-256
+checksums in proto/CHECKSUMS.sha256.
+
+Spotifyre is unofficial and is not endorsed by, affiliated with, or sponsored
+by Spotify AB.

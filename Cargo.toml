@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/spotifyre-core",
+    "crates/spotifyre-ffi",
+    "crates/spotifyre-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+authors = ["Spotifyre contributors"]
+repository = "https://github.com/spotifyre/spotifyre"
+
+[workspace.dependencies]
+# Pinned, no `*`, no `latest` (spec §0).
+thiserror = "=1.0.69"
+tokio = { version = "=1.42.0", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+serde = { version = "=1.0.215", features = ["derive"] }
+serde_json = "=1.0.133"
+tracing = "=0.1.41"
+tracing-subscriber = { version = "=0.3.19", features = ["env-filter"] }
+reqwest = { version = "=0.12.9", default-features = false, features = ["json", "native-tls"] }
+rand = "=0.8.5"
+hex = "=0.4.3"
+clap = { version = "=4.5.21", features = ["derive"] }
+anyhow = "=1.0.93"
+futures = "=0.3.31"
+# Live Spotify auth via librespot OAuth (spec §7), pinned to match proto/ v0.6.0.
+librespot-oauth = "=0.6.0"
+librespot-core = "=0.6.0"
+librespot-metadata = "=0.6.0"
+librespot-audio = "=0.6.0"
+librespot-protocol = "=0.6.0"
+librespot-connect = "=0.6.0"
+librespot-playback = "=0.6.0"
+protobuf = "=3.5.1"
+http = "=1.1.0"
+bytes = "=1.8.0"
+base64 = "=0.22.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Vendored, patched librespot (spec §5/§6). Pinned commit 383a6f6 (v0.6.0).
+# Patch 0001-allow-free-accounts removes the exit(1) on non-premium accounts.
+[patch.crates-io]
+librespot-core = { path = "vendor/librespot/core" }
+librespot-oauth = { path = "vendor/librespot/oauth" }
+librespot-metadata = { path = "vendor/librespot/metadata" }
+librespot-audio = { path = "vendor/librespot/audio" }
+librespot-protocol = { path = "vendor/librespot/protocol" }
+librespot-connect = { path = "vendor/librespot/connect" }
+librespot-playback = { path = "vendor/librespot/playback" }

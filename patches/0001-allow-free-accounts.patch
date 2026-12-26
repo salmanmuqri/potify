@@ -1,0 +1,33 @@
+--- a/vendor/librespot/core/src/session.rs
++++ b/vendor/librespot/core/src/session.rs
+@@ -3,7 +3,6 @@
+     future::Future,
+     io,
+     pin::Pin,
+-    process::exit,
+     sync::{Arc, Weak},
+     task::{Context, Poll},
+     time::{Duration, SystemTime, UNIX_EPOCH},
+@@ -340,13 +339,17 @@
+     }
+ 
+     fn check_catalogue(attributes: &UserAttributes) {
++        // SPOTIFYRE PATCH (0001-allow-free-accounts): upstream librespot calls
++        // `exit(1)` here for any non-premium account, which kills the process.
++        // Spotifyre's entire premise (spec §1) is that a Connect device may serve
++        // a free account — this limit is client-enforced, not account-enforced —
++        // so we log and continue instead of exiting. Rationale in docs/decisions.md.
+         if let Some(account_type) = attributes.get("type") {
+             if account_type != "premium" {
+-                error!("librespot does not support {:?} accounts.", account_type);
+-                info!("Please support Spotify and your artists and sign up for a premium account.");
+-
+-                // TODO: logout instead of exiting
+-                exit(1);
++                debug!(
++                    "account type is {:?}; Spotifyre continues as a Connect device (patched)",
++                    account_type
++                );
+             }
+         }
+     }

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install pinned toolchain
+        run: |
+          rustup show                      # honours rust-toolchain.toml (1.85)
+          rustc --version
+
+      - name: Verify vendored protos (pinned + checksummed)
+        run: ./proto/verify.sh
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy (warnings = errors, spec §21)
+        run: cargo clippy --features playback --all-targets -- -D warnings
+
+      - name: Test (logic + decode, no audio hardware)
+        # The decode path is exercised via probe_ogg (no output device in CI).
+        run: cargo test --features playback
+
+      - name: Fixture proxy — replay §8 endpoints offline
+        # Replays recorded endpoint fixtures so the connect/resolve parsers are
+        # checked without a live account (spec §18). See tests/fixtures/.
+        run: cargo test --features playback --test fixture_proxy -- --ignored
+
+  macos-app:
+    name: macOS app (build + DMG)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Spotifyre.app + DMG
+        run: ./package.sh dist
+        working-directory: apps/macos
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spotifyre-macos-dmg
+          path: apps/macos/dist/*.dmg
+
+  android-app:
+    name: Android app (assemble APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Assemble release + arm64 split APK
+        working-directory: apps/android
+        run: ./gradlew :app:assembleRelease --no-daemon
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spotifyre-android-apk
+          path: apps/android/app/build/outputs/apk/**/*.apk

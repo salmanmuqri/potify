@@ -1,0 +1,10 @@
+GET https://spclient.wg.spotify.com/connect-state/v1/cluster
+Authorization: Bearer {sp_t}
+client-token: {granted}
+app-platform: WebPlayer
+spotify-app-version: 1.2.52.442.g01234567
+User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+Origin: https://open.spotify.com
+Referer: https://open.spotify.com/
+Accept-Language: en
+X-Spotify-Connection-Id: {conn}

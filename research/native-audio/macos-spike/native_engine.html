@@ -1,0 +1,52 @@
+<!doctype html><html><head><meta charset="utf-8"><title>spotifyre-native</title></head>
+<body><audio id="a" autoplay></audio><script>
+/* Spotifyre NATIVE macOS engine — PROVEN ad-free FairPlay (modern EME).
+   We own the MediaSource buffer, so no ads are ever injected.
+   Chain (all 200 on a FREE account):
+     requestMediaKeySystemAccess('com.apple.fps.1_0',[{initDataTypes:['skd'],
+        audioCapabilities:[{contentType:'audio/mp4;codecs="mp4a.40.2"'}]}])
+     -> createMediaKeys -> setServerCertificate(appCert) -> media.setMediaKeys(mk)
+     -> session=createSession('temporary')
+     -> session.generateRequest('skd', ascii(file_id))     // file_id = 40-char hex
+     -> on 'message': POST raw SPC (already 00000002-framed) to
+          gae2-spclient.spotify.com/fairplay-license/v1/audio/license?assetId=hex
+          headers: authorization + client-token, content-type octet-stream
+     -> on 200: session.update(RAW full response)          // KEEP 00000001 envelope
+     -> keyStatus 'usable' -> MSE-appended cbcs fMP4 decrypts and plays. */
+const CFG = window.__CFG;  // {bearer, ctoken, cdn, file_id}
+const CERT='https://spclient.wg.spotify.com/fairplay-license/v1/application-certificate';
+const LIC ='https://gae2-spclient.spotify.com/fairplay-license/v1/audio/license?assetId=hex';
+function log(){try{webkit.messageHandlers.engine.postMessage(Array.from(arguments).join(' '));}catch(e){}}
+function hdr(x){return Object.assign({authorization:CFG.bearer,'client-token':CFG.ctoken},x||{});}
+function ascii(s){return new TextEncoder().encode(s);}
+async function play(){
+  const a=document.getElementById('a');
+  const access=await navigator.requestMediaKeySystemAccess('com.apple.fps.1_0',
+    [{initDataTypes:['skd'],audioCapabilities:[{contentType:'audio/mp4;codecs="mp4a.40.2"'}]}]);
+  const mk=await access.createMediaKeys();
+  const cert=new Uint8Array(await (await fetch(CERT,{headers:hdr()})).arrayBuffer());
+  await mk.setServerCertificate(cert);
+  await a.setMediaKeys(mk);
+  const sess=mk.createSession('temporary');
+  sess.addEventListener('message', async ev=>{
+    const spc=new Uint8Array(ev.message);
+    const r=await fetch(LIC,{method:'POST',headers:hdr({'content-type':'application/octet-stream'}),body:spc});
+    if(r.status!==200){ log('LICENSE_FAIL',r.status); return; }
+    const ckc=new Uint8Array(await r.arrayBuffer());
+    await sess.update(ckc);                 // raw full response — DO NOT strip
+    log('KEY_INSTALLED', ckc.byteLength);
+  });
+  sess.addEventListener('keystatuseschange',()=>{sess.keyStatuses.forEach(v=>log('KEYSTATUS',v));});
+  await sess.generateRequest('skd', ascii(CFG.file_id));
+  a.addEventListener('playing',()=>log('PLAYING'));
+  a.addEventListener('error',()=>log('MEDIA_ERR',a.error?a.error.code:'?'));
+  const buf=await (await fetch(CFG.cdn)).arrayBuffer();
+  const ms=new MediaSource(); a.src=URL.createObjectURL(ms);
+  ms.addEventListener('sourceopen',()=>{
+    const sb=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+    sb.addEventListener('updateend',()=>{try{ms.endOfStream()}catch(e){}a.play().catch(()=>{});});
+    sb.appendBuffer(buf);
+  });
+}
+play().catch(e=>log('FATAL',''+e));
+</script></body></html>

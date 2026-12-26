@@ -1,0 +1,4 @@
+[toolchain]
+channel = "1.85.0" # corrected from spec's 1.83; see docs/decisions.md
+components = ["rustfmt", "clippy"]
+profile = "minimal"

@@ -1,0 +1,29 @@
+/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM (apps/macos)
+apps/macos/.build/
+apps/macos/*.xcodeproj/xcuserdata/
+apps/macos/DerivedData/
+
+# Android / Gradle (apps/android)
+apps/android/.gradle/
+apps/android/build/
+apps/android/**/build/
+apps/android/local.properties
+apps/android/.idea/
+*.apk
+*.keystore
+
+# Secrets / credentials (spec §7 — never commit)
+credentials.json
+*.env
+.env
+
+# RE captures (contain session tokens)
+*capture*.jsonl
+research/**/*.jsonl

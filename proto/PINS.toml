@@ -1,0 +1,14 @@
+# Pinned protobuf source (spec §5, §19: "pinned + checksummed").
+#
+# The .proto files in proto/vendor/ are taken verbatim from librespot at the
+# revision below. verify.sh checks every file against CHECKSUMS.sha256 and the
+# engine performs a startup version check against this pin (spec §19 "protos
+# drift"). To update: bump `ref`, re-run ./proto/fetch.sh, commit the new
+# CHECKSUMS.sha256, and note the bump in docs/decisions.md.
+
+[source]
+repo = "https://github.com/librespot-org/librespot"
+# Pinned release tag.
+ref = "v0.6.0"
+path = "protocol/proto"
+raw_base = "https://raw.githubusercontent.com/librespot-org/librespot/v0.6.0/protocol/proto"

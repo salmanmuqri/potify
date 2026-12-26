@@ -1,0 +1,94 @@
+<!doctype html><html><head><meta charset="utf-8"><title>np</title></head><body>
+<audio id="a" autoplay></audio>
+<script>
+// Spotifyre NATIVE macOS engine — self-hosted MSE + LEGACY FairPlay (WebKitMediaKeys),
+// matching Spotify's real web player. Decrypts free-tier cbcs fMP4 from the CDN.
+const CFG = window.__CFG;
+function log(){ try{ webkit.messageHandlers.spike.postMessage(Array.from(arguments).join(' ')); }catch(e){} }
+function hdr(){ return { authorization: CFG.bearer, 'client-token': CFG.ctoken }; }
+const LICENSE = "https://gae2-spclient.spotify.com/fairplay-license/v1/audio/license?assetId=hex";
+const CERT    = "https://spclient.wg.spotify.com/fairplay-license/v1/application-certificate";
+
+function strToU16(s){ const b=new ArrayBuffer(s.length*2); const a=new Uint16Array(b); for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i); return new Uint8Array(b); }
+function strToU8(s){ return new TextEncoder().encode(s); }
+function concat(initData, idBytes, cert){
+  const buf=new ArrayBuffer(4+initData.byteLength+4+idBytes.byteLength+4+cert.byteLength);
+  const dv=new DataView(buf); let o=0;
+  dv.setUint32(o,initData.byteLength,true); o+=4;
+  new Uint8Array(buf,o,initData.byteLength).set(initData); o+=initData.byteLength;
+  dv.setUint32(o,idBytes.byteLength,true); o+=4;
+  new Uint8Array(buf,o,idBytes.byteLength).set(idBytes); o+=idBytes.byteLength;
+  dv.setUint32(o,cert.byteLength,true); o+=4;
+  new Uint8Array(buf,o,cert.byteLength).set(cert);
+  return new Uint8Array(buf);
+}
+
+let cert, keyDone=false, idEncoding=0;
+const ID_ENCODERS=[['u16',strToU16],['u8',strToU8]];
+
+async function onNeedKey(event){
+  try{
+    if(keyDone) return;
+    const audio=event.target;
+    const initData = new Uint8Array(event.initData);
+    log('webkitneedkey initData len', initData.byteLength, 'head', Array.from(initData.slice(0,16)).map(b=>('0'+b.toString(16)).slice(-2)).join(''));
+    keyDone=true;
+    const idBytes = strToU8(CFG.file_id);
+    const payloads = [
+      ['audio/mp4+concat-u8', 'audio/mp4', concat(initData, idBytes, cert)],
+      ['video/mp4+concat-u16','video/mp4', concat(initData, strToU16(CFG.file_id), cert)],
+      ['audio/mp4+raw',       'audio/mp4', initData],
+    ];
+    let session=null;
+    for(const [lbl,mime,pl] of payloads){
+      try{ session=audio.webkitKeys.createSession(mime, pl); log('createSession ok', lbl); window.__encLbl=lbl; break; }
+      catch(err){ log('createSession FAIL', lbl, ''+err); }
+    }
+    if(!session){ log('no session'); return; }
+    const encLbl=window.__encLbl;
+    session.addEventListener('webkitkeymessage', async (e)=>{
+      try{
+        const spc=new Uint8Array(e.message);
+        log('SPC len', spc.byteLength, 'enc', encLbl);
+        const resp=await fetch(LICENSE,{method:'POST',headers:Object.assign({'content-type':'application/octet-stream'},hdr()),body:spc});
+        log('LICENSE', resp.status);
+        if(resp.status!==200){ keyDone=false; idEncoding=(idEncoding+1)%ID_ENCODERS.length; return; }
+        const ckc=new Uint8Array(await resp.arrayBuffer());
+        session.update(ckc);
+        log('OK legacy update() called, CKC', ckc.byteLength);
+      }catch(err){ log('ERR keymessage', ''+err); }
+    });
+    session.addEventListener('webkitkeyerror', ()=>{ log('webkitkeyerror', session.error?session.error.code:'?'); keyDone=false; idEncoding=(idEncoding+1)%ID_ENCODERS.length; });
+    session.addEventListener('webkitkeyadded', ()=> log('KEY ADDED decrypting'));
+  }catch(err){ log('ERR onNeedKey', ''+err); }
+}
+
+async function main(){
+  const audio=document.getElementById('a');
+  if (typeof WebKitMediaKeys==='undefined'){ log('FATAL no WebKitMediaKeys'); return; }
+  if (!WebKitMediaKeys.isTypeSupported('com.apple.fps.1_0','video/mp4')){ log('FATAL fps not supported'); return; }
+  cert=new Uint8Array(await (await fetch(CERT,{headers:hdr()})).arrayBuffer());
+  log('OK cert', cert.byteLength);
+  audio.webkitSetMediaKeys(new WebKitMediaKeys('com.apple.fps.1_0'));
+  audio.addEventListener('webkitneedkey', onNeedKey, false);
+  audio.addEventListener('playing', ()=>log('PLAYING'));
+  audio.addEventListener('error', ()=>log('ERR media', audio.error?audio.error.code:'?'));
+
+  const buf=await (await fetch(CFG.cdn)).arrayBuffer();
+  log('OK CDN bytes', buf.byteLength);
+  const ms=new MediaSource();
+  audio.src=URL.createObjectURL(ms);
+  ms.addEventListener('sourceopen', ()=>{
+    const sb=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+    sb.addEventListener('updateend', ()=>{ try{ms.endOfStream();}catch(e){} audio.play().catch(()=>{}); });
+    sb.appendBuffer(buf);
+  });
+  setTimeout(()=>log('STATUS paused?', audio.paused, 'ct', audio.currentTime.toFixed(2), 'err', audio.error?audio.error.code:0), 8000);
+}
+main().catch(e=>log('FATAL', ''+e));
+</script></body></html>
+<!-- STATUS: legacy WebKitMediaKeys flow. webkitneedkey fires (initData = JSON sinf),
+     createSession('audio/mp4', concat(initData,fileId,cert)) succeeds, but no
+     webkitkeymessage yet. Remaining: capture the real web player's exact
+     createSession payload (clear WKWebView EME cache to force a fresh key exchange)
+     and match it. License chain + resolve are fully proven; see MACOS_FAIRPLAY.md. -->
