@@ -1,0 +1,171 @@
+<!doctype html><html><head><meta charset="utf-8"><title>spotifyre-native</title></head>
+<body><audio id="a" autoplay></audio><script>
+/* Spotifyre NATIVE macOS engine — PROVEN ad-free FairPlay (modern EME), run in a
+   dedicated TOP-LEVEL WKWebView (FairPlay EME resolves only in a top-level
+   context, not in a subframe). The page is loaded ONCE and kept alive; tracks
+   are swapped via window.__play() without reloading, so the <audio> keeps
+   producing sound and WebKit never throttles this (hidden) webview.
+
+   Per-track chain (all 200 on a FREE account):
+     requestMediaKeySystemAccess('com.apple.fps.1_0',[{initDataTypes:['skd'],
+        audioCapabilities:[{contentType:'audio/mp4;codecs="mp4a.40.2"'}]}])
+     -> createMediaKeys -> setServerCertificate(appCert) -> a.setMediaKeys(mk)
+     -> session.generateRequest('skd', ascii(file_id))
+     -> on 'message': POST raw SPC to the license endpoint
+     -> on 200: session.update(RAW full response)   // keep the 00000001 envelope
+     -> MSE-appended cbcs fMP4 decrypts and plays, ad-free. */
+const CERT='https://spclient.wg.spotify.com/fairplay-license/v1/application-certificate';
+const LIC ='https://gae2-spclient.spotify.com/fairplay-license/v1/audio/license?assetId=hex';
+function SR(fmt,fid){return 'https://gae2-spclient.spotify.com/storage-resolve/v2/files/audio/interactive/'+fmt+'/'+fid+'?version=10000000&product=9&platform=39&alt=json';}
+function log(){try{webkit.messageHandlers.nativeengine.postMessage(Array.from(arguments).join(' '));}catch(e){}}
+function hdr(bearer,ct,x){return Object.assign({authorization:bearer,'client-token':ct},x||{});}
+function ascii(s){return new TextEncoder().encode(s);}
+
+const a=document.getElementById('a');
+let mk=null, curFid='', gen=0, certSet=false, warming=false, curSess=null;
+
+// Keep-alive: a near-silent WebAudio tone keeps the media pipeline active so
+// WebKit does not throttle this hidden webview (which would stall EME). It is
+// inaudible (gain ~0) and runs only until a real track is decoding.
+let ka=null;
+function keepAlive(on){
+  try{
+    if(on){
+      if(ka) return;
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const o=ctx.createOscillator(), g=ctx.createGain();
+      g.gain.value=0.0001; o.connect(g); g.connect(ctx.destination); o.start();
+      ka={ctx:ctx,o:o};
+      ctx.resume&&ctx.resume();
+    } else if(ka){ try{ka.o.stop(); ka.ctx.close();}catch(e){} ka=null; }
+  }catch(e){}
+}
+
+// ONE attempt to acquire EME access + MediaKeys. macOS only grants
+// requestMediaKeySystemAccess while the app is frontmost; off-frontmost the
+// promise just hangs, so we race a timeout and let the caller retry later.
+async function tryWarm(){
+  if(mk||warming) return;
+  warming=true;
+  try{
+    const cfg=[{initDataTypes:['skd'],audioCapabilities:[{contentType:'audio/mp4;codecs="mp4a.40.2"'}]}];
+    const r=await Promise.race([
+      navigator.requestMediaKeySystemAccess('com.apple.fps.1_0',cfg).then(x=>({x:x})).catch(e=>({err:e})),
+      new Promise(z=>setTimeout(()=>z({t:1}),2500)),
+    ]);
+    if(r.x){ mk=await r.x.createMediaKeys(); await a.setMediaKeys(mk); log('warmed'); }
+  }catch(e){ log('warm FAIL',''+e); }
+  finally{ warming=false; }
+}
+// Keep trying until warmed: the app may not be frontmost yet (or at all until
+// the user focuses it). Cheap 2s poll; stops once MediaKeys exist. Combined with
+// Swift calling __warm() on launch + every app-activate, one attempt lands while
+// frontmost, then per-track playback works forever (even backgrounded).
+const warmTimer=setInterval(function(){ if(mk){clearInterval(warmTimer);return;} tryWarm(); },2000);
+// Wait (up to ~30s) for warming to complete, nudging it each tick.
+async function ensureWarm(){
+  for(let i=0;i<60 && !mk;i++){ tryWarm(); await new Promise(z=>setTimeout(z,500)); }
+  if(!mk) throw new Error('not warmed (app never frontmost?)');
+}
+
+let lastPlay=null;
+// Play a track (file_id + interactive fmt) ad-free. Reuses the one <audio>.
+window.__play = async function(fileId, fmt, bearer, ct){
+  try{
+    lastPlay=[fileId,fmt,bearer,ct];
+    if(fileId===curFid) return 'same';
+    const my=++gen; curFid=fileId;
+    log('play', fileId.slice(0,8), 'fmt', fmt);
+    await ensureWarm(); if(my!==gen) return 'stale';
+    if(!certSet){
+      const cert=new Uint8Array(await (await fetch(CERT,{headers:hdr(bearer,ct)})).arrayBuffer());
+      await mk.setServerCertificate(cert); certSet=true;
+    }
+    const sess=mk.createSession('temporary');
+    // Close the previous track's EME session so sessions + their listeners don't
+    // accumulate for the life of this (permanent) page, and so a stale session
+    // can't post a late 'usable' that marks the wrong track playing.
+    if(curSess){ try{curSess.close();}catch(e){} } curSess=sess;
+    sess.addEventListener('message', async ev=>{
+      try{
+        const spc=new Uint8Array(ev.message);
+        const r=await fetch(LIC,{method:'POST',headers:hdr(bearer,ct,{'content-type':'application/octet-stream'}),body:spc});
+        if(r.status!==200){ log('LICENSE_FAIL',r.status); return; }
+        const ckc=new Uint8Array(await r.arrayBuffer());
+        await sess.update(ckc);              // raw full response — DO NOT strip
+        log('KEY_INSTALLED', ckc.byteLength);
+      }catch(e){ log('MSG_ERR',''+e); }
+    });
+    sess.addEventListener('keystatuseschange',()=>{sess.keyStatuses.forEach(v=>log('KEYSTATUS',v));});
+    await sess.generateRequest('skd', ascii(fileId)); if(my!==gen) return 'stale';
+    const j=await (await fetch(SR(fmt,fileId),{headers:hdr(bearer,ct)})).json(); if(my!==gen) return 'stale';
+    const cdn=j&&j.cdnurl&&j.cdnurl[0]; if(!cdn){ log('NO_CDN'); return 'err'; }
+    const buf=await (await fetch(cdn)).arrayBuffer(); if(my!==gen) return 'stale';
+    // Tear down any previous MediaSource/object-URL before attaching a new one —
+    // otherwise a second (even stale) __play racing here appends into a live
+    // buffer and WebKit throws QuotaExceededError. Revoke + reset first.
+    try{ if(a.src) URL.revokeObjectURL(a.src); }catch(e){}
+    const ms=new MediaSource(); const url=URL.createObjectURL(ms); a.src=url;
+    ms.addEventListener('sourceopen',()=>{
+      if(my!==gen){ try{URL.revokeObjectURL(url);}catch(e){} return; }   // stale: another play won
+      try{
+        if(ms.sourceBuffers.length){ return; }     // already set up (duplicate sourceopen)
+        const sb=ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+        // Feed the track in chunks with backpressure. A single appendBuffer of a
+        // whole track overflows WebKit's per-SourceBuffer memory and throws
+        // QuotaExceededError, so nothing ever decodes (→ silence). Append ~512 KiB
+        // at a time, wait for 'updateend' before the next, and on a quota throw
+        // wait for playback to drain the buffer, then retry the SAME chunk.
+        const data=new Uint8Array(buf);
+        const CHUNK=512*1024;
+        let off=0, playRequested=false;
+        const pump=()=>{
+          if(my!==gen || ms.readyState!=='open' || sb.updating) return;
+          if(off>=data.length){
+            try{ ms.endOfStream(); }catch(e){}   // all data in; finalize once
+            return;
+          }
+          const end=Math.min(off+CHUNK, data.length);
+          try{
+            sb.appendBuffer(data.subarray(off, end));
+            off=end;                              // only advance on a successful queue
+          }catch(e){
+            if((''+e).indexOf('Quota')>=0){ setTimeout(pump, 200); }  // drain, retry same chunk
+            else { log('MSE_ERR',''+e); }
+          }
+        };
+        sb.addEventListener('updateend', pump);
+        // Start playback immediately (not after the first append) so the decoder
+        // consumes buffered data and frees room for subsequent chunks.
+        if(!playRequested){ playRequested=true; a.play().catch(()=>{}); }
+        pump();
+      }catch(e){ log('MSE_ERR',''+e); }
+    });
+    return 'ok';
+  }catch(e){ log('FATAL',''+e); return 'err'; }
+};
+
+a.addEventListener('playing',()=>{ log('PLAYING'); keepAlive(false); });
+a.addEventListener('error',()=>log('MEDIA_ERR', a.error?a.error.code:'?'));
+// Report the REAL playback position/duration (this <audio> is what you hear) so
+// the scrubber + clock reflect native audio, not the muted web player.
+a.addEventListener('timeupdate',()=>{ log('POS', Math.floor(a.currentTime*1000), Math.floor((a.duration&&isFinite(a.duration)?a.duration:0)*1000)); });
+
+// --- native transport bridge: these actually drive the audio you hear ---
+window.__pause  = function(){ try{a.pause();}catch(e){} return 'paused'; };
+window.__resume = function(){ try{a.play().catch(()=>{});}catch(e){} return 'resumed'; };
+window.__toggle = function(){ try{ if(a.paused){a.play().catch(()=>{});return 'resumed';} a.pause(); return 'paused'; }catch(e){ return 'err'; } };
+window.__seek   = function(frac){ try{ if(a.duration&&isFinite(a.duration)) a.currentTime=Math.max(0,Math.min(1,frac))*a.duration; }catch(e){} return 'seek'; };
+window.__setvol = function(v){ try{ a.volume=Math.max(0,Math.min(1,v)); }catch(e){} return 'vol'; };
+window.__isPaused = function(){ try{ return !!a.paused; }catch(e){ return true; } };
+keepAlive(true);
+log('ready');
+// Warm EME as soon as possible. macOS only grants requestMediaKeySystemAccess
+// while the app is frontmost, so Swift also calls window.__warm() on launch and
+// every time the app becomes active — retrying until one attempt lands frontmost.
+window.__warm = function(){ if(mk) return 'already'; tryWarm(); return 'warming'; };
+// Replay the last requested track (the app became active after launching into
+// the background, where native couldn't start). Clears the de-dupe guard.
+window.__retry = function(){ if(!lastPlay) return 'none'; curFid=''; window.__play.apply(null,lastPlay); return 'retry'; };
+window.__warm();
+</script></body></html>
