@@ -37,8 +37,8 @@ Grab the latest build from the **[Releases page](../../releases/latest)**:
 
 | Platform | File | Notes |
 |---|---|---|
-| **macOS 13+** | `Potify-0.1.1.dmg` | Apple Silicon & Intel |
-| **Android 8.0+ (API 26+)** | `Potify-0.1.1.apk` | Signed release build |
+| **macOS 13+** | `Potify-0.1.2.dmg` | Apple Silicon (arm64) |
+| **Android 8.0+ (API 26+)** | `Potify-0.1.2.apk` | Signed release build |
 
 > 💡 On the Releases page, the files are under **Assets**. Click the file name to download.
 
@@ -47,7 +47,7 @@ Grab the latest build from the **[Releases page](../../releases/latest)**:
 ## 🍎 macOS — Install & Run
 
 ### 1. Install
-1. Download **`Potify-0.1.1.dmg`** from [Releases](../../releases/latest).
+1. Download **`Potify-0.1.2.dmg`** from [Releases](../../releases/latest).
 2. Double-click the `.dmg` to open it.
 3. **Drag `Potify.app` into the `Applications` folder** in the same window.
 4. Eject the disk image (right-click the Potify volume on your desktop → **Eject**).
@@ -74,7 +74,7 @@ git clone https://github.com/salmanmuqri/potify.git
 cd potify/apps/macos
 swift run                      # build & run directly
 # …or make a distributable app + DMG:
-./package.sh dist              # -> dist/Potify.app and dist/Potify-0.1.1.dmg
+./package.sh dist              # -> dist/Potify.app and dist/Potify-0.1.2.dmg
 ```
 
 ---
@@ -82,7 +82,7 @@ swift run                      # build & run directly
 ## 🤖 Android — Install & Run
 
 ### 1. Install the APK
-1. On your phone, open [Releases](../../releases/latest) and download **`Potify-0.1.1.apk`**.
+1. On your phone, open [Releases](../../releases/latest) and download **`Potify-0.1.2.apk`**.
 2. Tap the downloaded file (from the notification or your Files/Downloads app).
 3. Android will warn that it's from an unknown source. Tap **Settings → allow "Install
    unknown apps"** for the app you're installing from (Chrome, Files, etc.), then go back
